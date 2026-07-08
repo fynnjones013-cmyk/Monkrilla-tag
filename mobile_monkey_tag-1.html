@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mobile Monkey Tag</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#08110b;color:white;font-family:Arial,sans-serif}
+  #wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center}
+  #top{width:min(980px,96vw);display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-weight:bold}
+  canvas{width:min(980px,96vw);height:auto;max-height:82vh;background:#102018;border:3px solid #49c86b;border-radius:18px;touch-action:none;box-shadow:0 0 30px #49c86b55}
+  button{border:0;border-radius:10px;padding:9px 13px;background:#49c86b;color:#061108;font-weight:bold}
+  #help{font-size:12px;opacity:.85;text-align:center;margin-top:6px}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="top"><span>🐒 Mobile Monkey Tag</span><button onclick="resetGame()">Restart</button></div>
+  <canvas id="c" width="980" height="620"></canvas>
+  <div id="help">Mobile: drag left joystick to move • tap right side to jump • wall-touch to bounce. Desktop: WASD/Arrows + Space.</div>
+</div>
+
+<script>
+const c=document.getElementById("c"),ctx=c.getContext("2d");
+let keys={},leftTouch=null,joy={x:0,y:0,dx:0,dy:0,active:false};
+let p,tagger,platforms,bananas,particles,score,best,timer,over,win,camShake;
+best=Number(localStorage.getItem("monkeyTagBest")||0);
+
+function resetGame(){
+  p={x:120,y:460,r:18,vx:0,vy:0,onGround:false,onWall:false,tagged:false};
+  tagger={x:850,y:450,r:21,vx:0,vy:0,speed:0.62};
+  platforms=[
+    {x:0,y:585,w:980,h:35},
+    {x:80,y:470,w:170,h:22},{x:330,y:410,w:160,h:22},{x:580,y:470,w:190,h:22},
+    {x:170,y:310,w:170,h:22},{x:455,y:260,w:150,h:22},{x:720,y:310,w:150,h:22},
+    {x:30,y:180,w:90,h:350},{x:860,y:170,w:90,h:360},
+    {x:360,y:530,w:260,h:18}
+  ];
+  bananas=[];
+  for(let i=0;i<14;i++) bananas.push({x:90+Math.random()*800,y:120+Math.random()*390,r:10,taken:false});
+  particles=[];score=0;timer=60*45;over=false;win=false;camShake=0;
+}
+resetGame();
+
+function hitCircleRect(o,r){
+  let nx=Math.max(r.x,Math.min(o.x,r.x+r.w));
+  let ny=Math.max(r.y,Math.min(o.y,r.y+r.h));
+  let dx=o.x-nx,dy=o.y-ny;
+  return dx*dx+dy*dy<o.r*o.r;
+}
+function burst(x,y,n=10){
+  for(let i=0;i<n;i++){let a=Math.random()*6.28,s=Math.random()*4+1;particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:25+Math.random()*20})}
+}
+function jump(){
+  if(over)return;
+  if(p.onGround){p.vy=-15;p.onGround=false;burst(p.x,p.y+15,8)}
+  else if(p.onWall){p.vy=-13;p.vx+=p.x<490?10:-10;p.onWall=false;burst(p.x,p.y,14)}
+}
+function physics(o,isPlayer){
+  o.vy+=0.65;
+  o.x+=o.vx;o.y+=o.vy;
+  if(isPlayer){o.vx*=0.88}else{o.vx*=0.90}
+  o.onGround=false;o.onWall=false;
+  for(const r of platforms){
+    if(hitCircleRect(o,r)){
+      let prevY=o.y-o.vy;
+      if(prevY+o.r<=r.y){o.y=r.y-o.r;o.vy=0;o.onGround=true}
+      else if(prevY-o.r>=r.y+r.h){o.y=r.y+r.h+o.r;o.vy=1}
+      else{
+        if(o.x<r.x+r.w/2){o.x=r.x-o.r;o.onWall=true}
+        else{o.x=r.x+r.w+o.r;o.onWall=true}
+        o.vx*=-0.25;
+      }
+    }
+  }
+  if(o.x<o.r){o.x=o.r;o.vx=Math.abs(o.vx)*.5;o.onWall=true}
+  if(o.x>980-o.r){o.x=980-o.r;o.vx=-Math.abs(o.vx)*.5;o.onWall=true}
+  if(o.y>700){o.x=isPlayer?120:850;o.y=80;o.vx=o.vy=0}
+}
+function update(){
+  if(over)return;
+  timer--;
+  let ax=0;
+  if(keys.a||keys.ArrowLeft)ax--;
+  if(keys.d||keys.ArrowRight)ax++;
+  if(joy.active) ax=joy.dx/55;
+  ax=Math.max(-1,Math.min(1,ax));
+  p.vx+=ax*1.25;
+  if((keys.w||keys.ArrowUp||keys[" "])&&p.onGround){jump()}
+  physics(p,true);
+
+  let dx=p.x-tagger.x,dy=p.y-tagger.y;
+  tagger.vx+=Math.sign(dx)*tagger.speed;
+  if((Math.abs(dx)<90 || Math.random()<0.008) && tagger.onGround) tagger.vy=-13;
+  physics(tagger,false);
+
+  for(const b of bananas){
+    if(!b.taken){
+      let d=(p.x-b.x)**2+(p.y-b.y)**2;
+      if(d<(p.r+b.r)**2){b.taken=true;score+=100;burst(b.x,b.y,12)}
+    }
+  }
+
+  if((p.x-tagger.x)**2+(p.y-tagger.y)**2<(p.r+tagger.r)**2){
+    over=true;camShake=20;burst(p.x,p.y,30);
+  }
+  if(timer<=0 || bananas.every(b=>b.taken)){win=true;over=true;best=Math.max(best,score+Math.max(0,timer));localStorage.setItem("monkeyTagBest",best)}
+  for(const z of particles){z.x+=z.vx;z.y+=z.vy;z.vx*=.96;z.vy*=.96;z.life--}
+  particles=particles.filter(z=>z.life>0);
+}
+function drawMonkey(o,color,face){
+  ctx.fillStyle=color;ctx.beginPath();ctx.arc(o.x,o.y,o.r,0,7);ctx.fill();
+  ctx.fillStyle="#d7a77a";ctx.beginPath();ctx.arc(o.x,o.y+4,o.r*0.62,0,7);ctx.fill();
+  ctx.fillStyle="#fff";ctx.font="bold 18px Arial";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(face,o.x,o.y+1);
+}
+function draw(){
+  let s=camShake>0?(Math.random()-.5)*camShake:0;if(camShake>0)camShake*=.9;
+  ctx.save();ctx.translate(s,s);
+  ctx.fillStyle="#0b1c12";ctx.fillRect(-30,-30,1040,680);
+  ctx.fillStyle="#173d25";for(let i=0;i<30;i++){ctx.fillRect((i*73+timer*.15)%980,0,8,620)}
+  ctx.fillStyle="#2b5d35";for(const r of platforms){ctx.fillRect(r.x,r.y,r.w,r.h);ctx.fillStyle="#5a8f42";ctx.fillRect(r.x,r.y,r.w,5);ctx.fillStyle="#2b5d35"}
+  for(const b of bananas){if(!b.taken){ctx.fillStyle="#ffd84a";ctx.beginPath();ctx.arc(b.x,b.y,b.r,0.3,5.4);ctx.lineWidth=5;ctx.strokeStyle="#ffd84a";ctx.stroke();ctx.lineWidth=1}}
+  for(const z of particles){ctx.globalAlpha=Math.max(0,z.life/45);ctx.fillStyle="#ffe875";ctx.fillRect(z.x,z.y,4,4)}ctx.globalAlpha=1;
+  drawMonkey(p,"#6b3f24","U");
+  drawMonkey(tagger,"#ff4242","H");
+  ctx.restore();
+
+  ctx.fillStyle="#fff";ctx.font="bold 20px Arial";ctx.textAlign="left";
+  ctx.fillText("Score: "+score,18,28);
+  ctx.fillText("Best: "+best,18,54);
+  ctx.textAlign="right";ctx.fillText("Time: "+Math.ceil(timer/60),960,28);
+
+  if(joy.active){
+    ctx.globalAlpha=.45;ctx.fillStyle="#fff";ctx.beginPath();ctx.arc(joy.x,joy.y,45,0,7);ctx.fill();
+    ctx.globalAlpha=.75;ctx.beginPath();ctx.arc(joy.x+joy.dx,joy.y+joy.dy,20,0,7);ctx.fill();ctx.globalAlpha=1;
+  }
+
+  if(over){
+    ctx.fillStyle="rgba(0,0,0,.7)";ctx.fillRect(0,0,980,620);
+    ctx.fillStyle="#fff";ctx.textAlign="center";ctx.font="bold 48px Arial";
+    ctx.fillText(win?"YOU ESCAPED!":"TAGGED!",490,250);
+    ctx.font="24px Arial";ctx.fillText(win?"Monkey victory.":"The red tagger got you.",490,295);
+    ctx.fillText("Press Restart to play again.",490,335);
+  }
+}
+function loop(){update();draw();requestAnimationFrame(loop)}loop();
+
+document.addEventListener("keydown",e=>{keys[e.key]=true;if(e.key===" ")e.preventDefault()});
+document.addEventListener("keyup",e=>keys[e.key]=false);
+document.addEventListener("keydown",e=>{if(e.key===" "||e.key==="w"||e.key==="ArrowUp")jump()});
+
+function pos(t){let r=c.getBoundingClientRect();return{x:(t.clientX-r.left)*980/r.width,y:(t.clientY-r.top)*620/r.height}}
+c.addEventListener("touchstart",e=>{e.preventDefault();for(const t of e.changedTouches){let q=pos(t);if(q.x<490&&!leftTouch){leftTouch=t.identifier;joy={x:q.x,y:q.y,dx:0,dy:0,active:true}}else jump()}},{passive:false});
+c.addEventListener("touchmove",e=>{e.preventDefault();for(const t of e.changedTouches){if(t.identifier===leftTouch){let q=pos(t);joy.dx=Math.max(-45,Math.min(45,q.x-joy.x));joy.dy=Math.max(-45,Math.min(45,q.y-joy.y))}}},{passive:false});
+c.addEventListener("touchend",e=>{for(const t of e.changedTouches){if(t.identifier===leftTouch){leftTouch=null;joy.active=false;joy.dx=joy.dy=0}}});
+c.addEventListener("mousedown",e=>jump());
+</script>
+</body>
+</html>
